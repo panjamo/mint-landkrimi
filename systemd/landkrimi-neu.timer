@@ -1,0 +1,10 @@
+[Unit]
+Description=Einmal pro Woche nach neuen Landkrimis suchen
+
+[Timer]
+OnCalendar=Sat 11:00
+# war der Rechner aus, beim nächsten Anmelden nachholen
+Persistent=true
+
+[Install]
+WantedBy=timers.target

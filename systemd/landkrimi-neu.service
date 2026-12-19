@@ -1,0 +1,11 @@
+[Unit]
+Description=Landkrimi-Playlist aktualisieren
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+# nach dem Einschalten/Aufwachen bis zu 10 Minuten auf Internet und NAS warten
+ExecStartPre=-/bin/bash -c 'for i in {1..40}; do curl -sfI -m 10 -o /dev/null https://mediathekviewweb.de && [ -d /mnt/nas/video/Landkrimi ] && exit 0; sleep 15; done'
+ExecStart=%h/.local/bin/landkrimi-neu.py
+TimeoutStartSec=45min
