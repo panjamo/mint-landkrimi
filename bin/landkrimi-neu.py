@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Hält die Landkrimi-Playlist aktuell.
 
-  landkrimi-neu.py               ~/Videos/Landkrimi.m3u aktualisieren
+  landkrimi-neu.py               ~/Videos/Landkrimi.m3u aktualisieren und Fehlendes aufs NAS laden
   landkrimi-neu.py --fehlt       nur zeigen, welche Filme auf dem NAS fehlen
-  landkrimi-neu.py KOPIE.m3u     eine andere Datei nehmen (zum Testen)
+  landkrimi-neu.py KOPIE.m3u     eine andere Datei nehmen (zum Testen, lädt nichts herunter)
 
 Ablauf: Folgenliste von Wikipedia und fernsehserien.de holen, jede Folge bei MediathekViewWeb suchen,
 tote Links aussortieren. Claude Code entscheidet dann, welche Treffer wirklich
 neue Landkrimis sind und wo sie hingehören. Am Ende kommt eine Benachrichtigung.
-Auf dem NAS wird nichts verändert. Herunterladen danach mit: landkrimi-laden.sh
+Steht danach etwas in der Playlist, das auf dem NAS fehlt, lädt landkrimi-laden.sh es
+herunter. Vorhandene Filme auf dem NAS werden nie verändert oder gelöscht.
 """
 import html, json, os, re, subprocess, sys, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
@@ -75,6 +76,9 @@ SCHEMA = {
                        "nach": {"type": "string"}},
         "required": ["kandidat", "titel", "nach"], "additionalProperties": False}}},
     "required": ["neu"], "additionalProperties": False}
+
+
+LADEN = Path.home() / ".local/bin/landkrimi-laden.sh"
 
 
 class Abbruch(Exception):
@@ -349,6 +353,26 @@ def folgenliste():
     return wiki, titel, extra
 
 
+def lade(filme):
+    """Startet das Download-Skript und meldet das Ergebnis. Der Rechner bleibt solange wach."""
+    print("\nStarte den Download ...", flush=True)
+    wach = ["systemd-inhibit", "--what=sleep:idle", "--who=landkrimi", "--why=Filme laden"]
+    if subprocess.run(wach + ["true"], capture_output=True).returncode:
+        wach = []       # Sperre nicht erlaubt: trotzdem laden
+    subprocess.run(wach + [str(LADEN)], check=False)
+    da = {schluessel(f.stem) for f in NAS.glob("*.mp4")}
+    fertig = [e for e in filme if schluessel(e["titel"]) in da]
+    offen = [e for e in filme if e not in fertig]
+    name = lambda e: e["titel"].removeprefix("Landkrimi – ")
+    if fertig:
+        melde("Landkrimi liegt auf dem NAS" if len(fertig) == 1 else f"{len(fertig)} Landkrimis liegen auf dem NAS",
+              "\n".join(map(name, fertig)))
+    if offen:
+        melde("Landkrimi-Download nicht fertig geworden", "\n".join(map(name, offen))
+              + "\nNächster Versuch beim nächsten Lauf oder mit: landkrimi-laden.sh", "dialog-error")
+    return not offen
+
+
 def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     nur_zeigen = arg == "--fehlt"
@@ -408,8 +432,9 @@ def main():
     text += [f"↻ neuer Link: {kurz(e)}" for e in neu if e not in frisch]
     text += [f"– nicht mehr in der Mediathek: {kurz(e)}"
              + ("" if schluessel(e["titel"]) in nas else " (fehlt auf dem NAS!)") for e in weg]
+    laden = ziel == STANDARD and bool(fehlt)
     text.append(f"{len(playlist)} Filme in der Playlist"
-                + (f", {len(fehlt)} davon noch nicht auf dem NAS. Laden mit: landkrimi-laden.sh"
+                + (f", {len(fehlt)} davon noch nicht auf dem NAS" + (" – wird jetzt geladen." if laden else ".")
                    if fehlt else ", alle auf dem NAS."))
     n_fehlt = zeige_fehlende(titel + extra, wiki, playlist, nas)
     if n_fehlt:
@@ -417,6 +442,8 @@ def main():
     n = len(frisch)
     melde("Kein neuer Landkrimi" if not n else "1 neuer Landkrimi" if n == 1 else f"{n} neue Landkrimis",
           "\n".join(text))
+    if laden and not lade(fehlt):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

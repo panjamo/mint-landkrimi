@@ -16,6 +16,11 @@ trap 'echo; echo "Abgebrochen. Einfach neu starten, dann geht es weiter."; exit 
 NUR_ZEIGEN=; [ "$1" = "-n" ] && { NUR_ZEIGEN=1; shift; }
 NUMMERN=" $* "
 mkdir -p "$TEILE" || exit 1
+if [ -z "$NUR_ZEIGEN" ]; then     # nie zwei Downloads gleichzeitig
+    exec 9> "$TEILE/.sperre"
+    flock -n 9 || { echo "Es läuft schon ein Download."; exit 1; }
+fi
+[ -t 1 ] && FORTSCHRITT=true || FORTSCHRITT=false     # Fortschrittsanzeige nur im Terminal
 [ -d "$ZIEL" ] || { echo "$ZIEL ist nicht erreichbar. Ist das NAS an?"; exit 1; }
 
 # HTTP-Code der Adresse; 000 = keine Verbindung
@@ -50,7 +55,7 @@ klein() {
 hole() {
     aria2c -c -x "$VERBINDUNGEN" -s "$VERBINDUNGEN" -k 5M \
         --file-allocation=none --auto-save-interval=10 --max-tries=10 --retry-wait=5 --timeout=30 \
-        --auto-file-renaming=false --console-log-level=error --summary-interval=0 \
+        --auto-file-renaming=false --console-log-level=error --summary-interval=0 --show-console-readout=$FORTSCHRITT \
         --download-result=hide -d "$TEILE" -o "${1##*/}" "$1"
 }
 
