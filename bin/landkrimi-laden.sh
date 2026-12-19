@@ -18,7 +18,19 @@ NUMMERN=" $* "
 mkdir -p "$TEILE" || exit 1
 [ -d "$ZIEL" ] || { echo "$ZIEL ist nicht erreichbar. Ist das NAS an?"; exit 1; }
 
-gibt_es() { curl -sfIL -m 20 -o /dev/null "$1"; }
+# HTTP-Code der Adresse; 000 = keine Verbindung
+code() { curl -sIL -m 20 -o /dev/null -w '%{http_code}' "$1"; }
+
+# wartet, bis Internet ($1 = Adresse) und NAS erreichbar sind, höchstens 1 Stunde
+warte_auf_netz() {
+    local i
+    for ((i = 0; i < 120; i++)); do
+        [ "$(code "$1")" != 000 ] && [ -d "$ZIEL" ] && return 0
+        [ $i -eq 0 ] && echo "  Netz oder NAS nicht erreichbar, warte ..." >&2
+        sleep 30
+    done
+    return 1
+}
 
 # Adresse der 720p-Fassung; gibt es keine, bleibt es bei der aus der Playlist
 klein() {
@@ -30,7 +42,8 @@ klein() {
         *.xxl.mp4)                        k=${u/.xxl.mp4/.xl.mp4} ;;
         *_v1080_*)                        k=${u/_v1080_/_v720_} ;;
     esac
-    if [ "$k" != "$u" ] && gibt_es "$k"; then echo "$k"; else echo "$u"; fi
+    # nur wenn der Server die kleine Fassung wirklich nicht hat, die große nehmen
+    case $(code "$k") in 403|404|410) echo "$u" ;; *) echo "$k" ;; esac
 }
 
 # lädt $1 in den Teile-Ordner, setzt angefangene Dateien fort
@@ -43,6 +56,8 @@ hole() {
 
 # verschiebt $1 aufs NAS; unter dem richtigen Namen erscheint der Film erst, wenn er vollständig ist
 ablegen() {
+    local i
+    for ((i = 0; i < 120; i++)); do [ -d "$ZIEL" ] && break; sleep 30; done
     echo "  kopiere aufs NAS ..."
     cp "$1" "$2.teil" && [ "$(stat -c %s "$1")" = "$(stat -c %s "$2.teil")" ] \
         && mv "$2.teil" "$2" && rm "$1"
@@ -58,11 +73,13 @@ while IFS= read -r zeile <&3; do
     nr=$((nr + 1))
     [ "$NUMMERN" != "  " ] && [[ $NUMMERN != *" $nr "* ]] && continue
 
+    mapfile -t urls < <(grep -o 'https\?://[^;]*' <<< "$zeile")
+    warte_auf_netz "${urls[0]}" || { echo "Seit einer Stunde kein Netz, höre auf."; exit 1; }
+
     datei="$ZIEL/${titel//\//-}.mp4"
     if [ -e "$datei" ]; then echo "✓ schon da: $titel"; continue; fi
 
     # Ein Eintrag hat eine Adresse, oder zwei (Bild und Ton getrennt, Arte)
-    mapfile -t urls < <(grep -o 'https\?://[^;]*' <<< "$zeile")
     urls[0]=$(klein "${urls[0]}")
 
     echo "→ $titel"
@@ -74,7 +91,13 @@ while IFS= read -r zeile <&3; do
     fi
 
     ok=1
-    for u in "${urls[@]}"; do hole "$u" || { ok=; break; }; done
+    for u in "${urls[@]}"; do
+        for versuch in 1 2 3 4 5; do
+            hole "$u" && continue 2
+            warte_auf_netz "$u" || break
+        done
+        ok=; break
+    done
     if [ -n "$ok" ]; then
         teil="$TEILE/${urls[0]##*/}"
         if [ ${#urls[@]} -eq 2 ]; then
