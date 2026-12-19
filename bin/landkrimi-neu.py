@@ -2,6 +2,7 @@
 """Hält die Landkrimi-Playlist aktuell.
 
   landkrimi-neu.py               ~/Videos/Landkrimi.m3u aktualisieren
+  landkrimi-neu.py --fehlt       nur zeigen, welche Filme auf dem NAS fehlen
   landkrimi-neu.py KOPIE.m3u     eine andere Datei nehmen (zum Testen)
 
 Ablauf: Folgenliste von Wikipedia und fernsehserien.de holen, jede Folge bei MediathekViewWeb suchen,
@@ -161,6 +162,56 @@ def wikipedia():
     return t, titel
 
 
+MONATE = ["jänner", "februar", "märz", "april", "mai", "juni", "juli", "august",
+          "september", "oktober", "november", "dezember"]
+
+
+def sendedaten(wiki):
+    """Titel -> Datum der Erstausstrahlung (JJJJ-MM-TT), None wenn noch keines feststeht"""
+    daten = {}
+    for zeile in re.split(r"^\|-.*$", wiki, flags=re.M):
+        m = re.search(r"^\|\s*'''(.+?)'''[^\n]*\n\s*\|([^\n]*)", zeile, flags=re.M)
+        if not m:
+            continue
+        t = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]*)\]\]", r"\1", m[1])
+        t = re.sub(r"<[^>]*>|\{\{.*", "", t).strip()
+        d = re.search(r"(\d{1,2})\.\s*(\d{1,2}\.|[A-Za-zäöü]+)\s*(\d{4})", m[2])
+        wann = None
+        if d:
+            mon = d[2].rstrip(".").lower().replace("januar", "jänner")
+            mon = int(mon) if mon.isdigit() else MONATE.index(mon) + 1 if mon in MONATE else 12
+            wann = f"{d[3]}-{mon:02}-{int(d[1]):02}"
+        daten[" ".join(woerter(t))] = wann
+    return daten
+
+
+def zeige_fehlende(titel, wiki, playlist, nas):
+    """Gibt aus, was von der ganzen Reihe auf dem NAS fehlt; liefert die Zahl der gesendeten Filme."""
+    daten, heute = sendedaten(wiki), time.strftime("%Y-%m-%d")
+    ladbar = {schluessel(e["titel"]) for e in playlist}
+    fehlt = [(t, " ".join(woerter(t))) for t in titel if " ".join(woerter(t)) not in nas]
+    with ThreadPoolExecutor(4) as pool:
+        orf = {k for (t, k), erg in zip(fehlt, pool.map(lambda f: mvw(f[0]), fehlt))
+               if any(x["channel"] == "ORF" and enthaelt(x["title"], t)
+                      and "landkrimi" in f"{x['topic']} {x['title']}".lower() for x in erg)}
+    gruppen = {"Jetzt ladbar (landkrimi-laden.sh)": [], "Nur beim ORF (in Deutschland gesperrt)": [],
+               "Zurzeit in keiner Mediathek": [], "Noch nicht gesendet": []}
+    namen = list(gruppen)
+    for t, k in fehlt:
+        # ohne Eintrag bei Wikipedia (nur fernsehserien.de) gilt der Film als gesendet
+        d = daten.get(k, "")
+        offen = d is None or d > heute
+        g = 0 if k in ladbar else 1 if k in orf else 3 if offen else 2
+        gruppen[namen[g]].append(f"{t} ({d[:4]})" if d else t)
+    print(f"\nAuf dem NAS: {len(titel) - len(fehlt)} von {len(titel)} Landkrimis. Es fehlen:")
+    for name, filme in gruppen.items():
+        if filme:
+            print(f"\n  {name}: {len(filme)}")
+            for f in filme:
+                print(f"    {f}")
+    return len(fehlt) - len(gruppen[namen[3]])
+
+
 def fernsehserien():
     """Zweite Folgenliste, oft mit Filmen, die bei Wikipedia fehlen. Fällt sie aus, reicht Wikipedia."""
     try:
@@ -291,16 +342,33 @@ def fuege_ein(playlist, neu, kandidaten, nas):
     return dazu
 
 
+def folgenliste():
+    wiki, titel = wikipedia()
+    bekannt = {" ".join(woerter(t)) for t in titel}
+    extra = [t for t in dict.fromkeys(fernsehserien()) if " ".join(woerter(t)) not in bekannt]
+    return wiki, titel, extra
+
+
 def main():
-    ziel = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else STANDARD
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    nur_zeigen = arg == "--fehlt"
+    if arg.startswith("-") and not nur_zeigen:
+        print(__doc__)
+        return
+    ziel = Path(arg).resolve() if arg and not nur_zeigen else STANDARD
     ARBEIT.mkdir(parents=True, exist_ok=True)
-    if ziel == STANDARD and subprocess.run(["pgrep", "-f", r"^/bin/bash [^ ]*landkrimi-laden\.sh"],
+    if ziel == STANDARD and not nur_zeigen and subprocess.run(["pgrep", "-f", r"^/bin/bash [^ ]*landkrimi-laden\.sh"],
                                            stdout=subprocess.DEVNULL).returncode == 0:
         raise Abbruch("Der Download läuft gerade. Bitte danach noch einmal starten.")
     if not NAS.is_dir():
         raise Abbruch("Das NAS ist nicht erreichbar.")
     nas = {schluessel(f.stem): re.sub(r"^Landkrimi \d+ – ", "Landkrimi – ", f.stem)
            for f in NAS.glob("*.mp4")}
+
+    if nur_zeigen:
+        wiki, titel, extra = folgenliste()
+        zeige_fehlende(titel + extra, wiki, lies_playlist(ziel), nas)
+        return
 
     print("Prüfe die Links der Playlist ...")
     alt = lies_playlist(ziel)
@@ -314,9 +382,7 @@ def main():
         e["id"] = f"P{i}"
 
     print("Hole die Folgenlisten und suche bei MediathekViewWeb ...")
-    wiki, titel = wikipedia()
-    bekannt = {" ".join(woerter(t)) for t in titel}
-    extra = [t for t in dict.fromkeys(fernsehserien()) if " ".join(woerter(t)) not in bekannt]
+    wiki, titel, extra = folgenliste()
     if extra:
         wiki += "\n\nNur bei fernsehserien.de als Landkrimi geführt: " + "; ".join(extra)
     kandidaten = suche_kandidaten(titel + extra, playlist)
@@ -345,6 +411,9 @@ def main():
     text.append(f"{len(playlist)} Filme in der Playlist"
                 + (f", {len(fehlt)} davon noch nicht auf dem NAS. Laden mit: landkrimi-laden.sh"
                    if fehlt else ", alle auf dem NAS."))
+    n_fehlt = zeige_fehlende(titel + extra, wiki, playlist, nas)
+    if n_fehlt:
+        text.append(f"Von allen gesendeten Landkrimis fehlen {n_fehlt} auf dem NAS.")
     n = len(frisch)
     melde("Kein neuer Landkrimi" if not n else "1 neuer Landkrimi" if n == 1 else f"{n} neue Landkrimis",
           "\n".join(text))
