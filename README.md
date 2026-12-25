@@ -1,4 +1,4 @@
-# landkrimi
+# mint-landkrimi
 
 Hält eine Playlist der österreichischen Filmreihe „Landkrimi“ aktuell und lädt fehlende Filme in 720p in einen Ordner.
 
@@ -22,6 +22,8 @@ landkrimi-laden.sh 3 7       # nur diese Nummern der Playlist
 Für Linux Mint / Ubuntu. Als normaler Benutzer, ohne sudo:
 
 ```bash
+git clone https://github.com/panjamo/mint-landkrimi.git
+cd mint-landkrimi
 ./install.sh --pruefen   # zeigt nur, was fehlt
 ./install.sh             # richtet ein
 ```
