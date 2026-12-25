@@ -1,33 +1,41 @@
 # landkrimi
 
-Hält die Landkrimi-Playlist aktuell und lädt fehlende Filme in 720p aufs NAS.
+Hält eine Playlist der österreichischen Filmreihe „Landkrimi“ aktuell und lädt fehlende Filme in 720p in einen Ordner.
 
-- `landkrimi-neu.py`: Folgenlisten holen, Mediatheken durchsuchen, Claude wählt neue Folgen aus. `--fehlt` zeigt nur, was fehlt
-- `landkrimi-laden.sh`: Filme der Playlist laden. `-n` zeigt nur an, Nummern wählen einzelne Filme
-- Timer: samstags 11 Uhr, Protokoll mit `journalctl --user -u landkrimi-neu`
+## So funktioniert es
 
-Feste Orte: Playlist `~/Videos/Landkrimi.m3u`, Ziel `/mnt/nas/video/Landkrimi`. Die Dateinamen auf dem NAS müssen zu den
-Titeln der Playlist passen, sonst wird doppelt geladen.
+1. `landkrimi-neu.py` holt die Folgenlisten von Wikipedia und fernsehserien.de und sucht jede Folge in den Mediatheken (MediathekViewWeb).
+2. Tote Links fliegen aus der Playlist. Claude entscheidet, welche Treffer wirklich neue Folgen sind.
+3. `landkrimi-laden.sh` lädt, was im Zielordner fehlt. Vorhandene Filme werden nie verändert oder gelöscht.
+4. Am Ende kommt eine Benachrichtigung.
+
+Ein Timer erledigt das samstags um 11 Uhr. Protokoll: `journalctl --user -u landkrimi-neu`
+
+```bash
+landkrimi-neu.py --fehlt     # nur zeigen, welche Filme fehlen
+landkrimi-laden.sh -n        # nur anzeigen, nichts laden
+landkrimi-laden.sh 3 7       # nur diese Nummern der Playlist
+```
 
 ## Einrichten
 
-```
+Für Linux Mint / Ubuntu. Als normaler Benutzer, ohne sudo:
+
+```bash
 ./install.sh --pruefen   # zeigt nur, was fehlt
-./install.sh             # richtet ein, fragt vor sudo und vor dem Einschalten von Timern
+./install.sh             # richtet ein
 ```
 
-Beliebig oft ausführbar. Vorhandene andere Dateien werden als `.vorher` beiseitegelegt. Passwörter und Schlüssel
-sind nie im Repo; was von Hand nötig ist, steht am Ende der Ausgabe. `einrichten.sh` enthält die gemeinsamen
-Funktionen und ist in allen Repos gleich.
+Das Skript fragt, bevor es Pakete installiert oder den Timer einschaltet, und lässt sich beliebig oft ausführen. Vorhandene andere Dateien
+legt es als `.vorher` beiseite. Was von Hand zu tun bleibt, steht am Ende der Ausgabe.
 
-## Aufbau
+Außerdem nötig: Claude Code, eine Playlist `~/Videos/Landkrimi.m3u` und der Zielordner `/mnt/nas/video/Landkrimi`.
+Andere Orte stehen oben in beiden Skripten (`STANDARD`, `NAS`, `LISTE`, `ZIEL`). Die Dateinamen im Zielordner müssen zu den
+Titeln der Playlist passen, sonst wird doppelt geladen.
 
-- `bin/` → `~/.local/bin/`
-- `systemd/` → `~/.config/systemd/user/`
+Installiert werden Verknüpfungen in dieses Repo: Den Ordner also behalten und Änderungen hier machen, sie wirken sofort.
 
-Änderungen immer hier machen, nicht die Verknüpfungen ersetzen (z. B. mit `sed -i`). Sie wirken sofort.
-`.desktop`-Dateien sind Vorlagen (`@HOME@`): nach Änderungen `./install.sh` ausführen.
+---
 
-## Geschichte
-
-Entstanden mit Claude Code. Die Commits vor dem 25.12.2026 sind nachträglich aus alten Sessions wiederhergestellt; Zwischenstände innerhalb weniger Minuten sind zusammengefasst.
+Entstanden mit [Claude Code](https://claude.com/claude-code). `einrichten.sh` enthält die Funktionen von `install.sh` und ist in allen
+meinen Repos gleich.

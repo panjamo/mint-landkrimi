@@ -77,6 +77,16 @@ ordner() {   # richtet einen Ordner mit bin/, systemd/, desktop/, icons/ ein
     return 0
 }
 
+lokal() {   # ZIEL; Inhalt (Erklärung und Beispiel) über stdin. Für Persönliches, das nie ins Repo gehört.
+    local text; text=$(cat)
+    [ -e "$1" ] && return
+    offen "Einstellungsdatei: $1"
+    [ -n "$PRUEFEN" ] && return
+    mkdir -p -- "$(dirname -- "$1")"
+    (umask 077; printf '%s\n' "$text" > "$1")
+    von_hand "Eigene Werte eintragen: $1"
+}
+
 pakete() {   # apt-Pakete; "a|b" = eines davon reicht
     local p a fehlt=() da
     if ! command -v dpkg-query >/dev/null; then
